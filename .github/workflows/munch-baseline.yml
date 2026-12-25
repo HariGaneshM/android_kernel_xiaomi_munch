@@ -1,0 +1,281 @@
+
+name: Munch Kernel - Baseline
+
+on:
+  push:
+    branches:
+      - ci/munch-baseline
+    paths:
+      - '.github/workflows/munch-baseline.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  KERNEL_COMMIT: 2e2b1f05977ac47ea5e28138ca3c4dd391f1eca3
+  CLANG_VERSION: r563880c
+  CLANG_TAG: android-17.0.0_r1
+  DEFCONFIG: munch_defconfig
+
+jobs:
+  build:
+    name: Build unmodified Munch kernel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Inspect runner environment
+        run: |
+          set -euo pipefail
+
+          uname -a
+          cat /etc/os-release
+          lscpu
+          free -h
+          df -h
+          nproc
+
+      - name: Checkout exact kernel revision
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.KERNEL_COMMIT }}
+          fetch-depth: 1
+          persist-credentials: false
+          path: kernel
+
+      - name: Initialize build diagnostics
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/diagnostics"
+          mkdir -p "$GITHUB_WORKSPACE/artifacts"
+
+          cd kernel
+          git rev-parse HEAD
+          git log -1 --oneline
+
+          test "$(git rev-parse HEAD)" = "$KERNEL_COMMIT"
+          test -z "$(git status --porcelain)"
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+
+          sudo apt-get update
+
+          sudo apt-get install -y \
+            build-essential \
+            bc \
+            bison \
+            flex \
+            git \
+            curl \
+            cpio \
+            rsync \
+            python3 \
+            perl \
+            libssl-dev \
+            libelf-dev \
+            libncurses-dev \
+            zlib1g-dev \
+            device-tree-compiler \
+            gcc-aarch64-linux-gnu \
+            gcc-arm-linux-gnueabi \
+            binutils-aarch64-linux-gnu \
+            binutils-arm-linux-gnueabi \
+            lz4 \
+            lzop \
+            kmod
+
+      - name: Download official AOSP Clang
+        run: |
+          set -euo pipefail
+
+          git clone \
+            --depth=1 \
+            --filter=blob:none \
+            --sparse \
+            --branch "$CLANG_TAG" \
+            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 \
+            "$RUNNER_TEMP/aosp-clang"
+
+          git -C "$RUNNER_TEMP/aosp-clang" \
+            sparse-checkout set "clang-$CLANG_VERSION"
+
+          CLANG_BIN="$RUNNER_TEMP/aosp-clang/clang-$CLANG_VERSION/bin"
+
+          test -x "$CLANG_BIN/clang"
+
+          echo "$CLANG_BIN" >> "$GITHUB_PATH"
+
+          git -C "$RUNNER_TEMP/aosp-clang" rev-parse HEAD \
+            > diagnostics/toolchain-commit.txt
+
+          df -h
+
+      - name: Verify toolchain
+        run: |
+          set -euo pipefail
+
+          {
+            echo "===== CLANG ====="
+            which clang
+            clang --version
+
+            echo "===== LLD ====="
+            ld.lld --version
+
+            echo "===== LLVM ====="
+            llvm-ar --version
+            llvm-nm --version
+
+            echo "===== CROSS COMPILERS ====="
+            aarch64-linux-gnu-gcc --version
+            arm-linux-gnueabi-gcc --version
+
+            echo "===== PYTHON ====="
+            python3 --version
+
+            echo "===== STORAGE ====="
+            df -h
+          } 2>&1 | tee diagnostics/toolchain.log
+
+      - name: Generate kernel configuration
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+
+          mkdir -p out
+
+          make \
+            O=out \
+            ARCH=arm64 \
+            CC=clang \
+            LLVM=1 \
+            LLVM_IAS=1 \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_COMPAT=arm-linux-gnueabi- \
+            PYTHON=python3 \
+            "$DEFCONFIG" \
+            2>&1 | tee "$GITHUB_WORKSPACE/diagnostics/config.log"
+
+          test -s out/.config
+
+          cp out/.config \
+            "$GITHUB_WORKSPACE/diagnostics/kernel.config"
+
+      - name: Compile kernel and modules
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+
+          MAKE_ARGS=(
+            O=out
+            ARCH=arm64
+            CC=clang
+            LLVM=1
+            LLVM_IAS=1
+            CROSS_COMPILE=aarch64-linux-gnu-
+            CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
+            PYTHON=python3
+          )
+
+          make "${MAKE_ARGS[@]}" \
+            -j"$(nproc)" \
+            Image modules \
+            2>&1 | tee "$GITHUB_WORKSPACE/diagnostics/build.log"
+
+      - name: Build device trees
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+
+          MAKE_ARGS=(
+            O=out
+            ARCH=arm64
+            CC=clang
+            LLVM=1
+            LLVM_IAS=1
+            CROSS_COMPILE=aarch64-linux-gnu-
+            CROSS_COMPILE_COMPAT=arm-linux-gnueabi-
+            PYTHON=python3
+          )
+
+          make "${MAKE_ARGS[@]}" \
+            -j"$(nproc)" dtbs \
+            2>&1 | tee "$GITHUB_WORKSPACE/diagnostics/dtbs.log"
+
+          make "${MAKE_ARGS[@]}" \
+            -j"$(nproc)" dtbo.img \
+            2>&1 | tee "$GITHUB_WORKSPACE/diagnostics/dtbo.log"
+
+      - name: Validate and collect artifacts
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+
+          ARTIFACTS="$GITHUB_WORKSPACE/artifacts"
+
+          test -s out/arch/arm64/boot/Image
+          test -s out/arch/arm64/boot/dtbo.img
+
+          cp out/arch/arm64/boot/Image "$ARTIFACTS/"
+          cp out/arch/arm64/boot/dtbo.img "$ARTIFACTS/"
+          cp out/.config "$ARTIFACTS/kernel.config"
+
+          cp out/System.map "$ARTIFACTS/"
+          cp out/Module.symvers "$ARTIFACTS/"
+
+          if [ -f out/include/config/kernel.release ]; then
+            cp out/include/config/kernel.release "$ARTIFACTS/"
+          fi
+
+          find out/arch/arm64/boot/dts \
+            -type f \( -name '*.dtb' -o -name '*.dtbo' \) \
+            -print > "$ARTIFACTS/device-trees.txt"
+
+          test -s "$ARTIFACTS/device-trees.txt"
+
+          find out/arch/arm64/boot/dts \
+            -type f \( -name '*.dtb' -o -name '*.dtbo' \) \
+            -print0 |
+            tar --null -T - -czf "$ARTIFACTS/device-trees.tar.gz"
+
+          find out -type f -name '*.ko' -print \
+            > "$ARTIFACTS/modules.txt"
+
+          find out -type f -name '*.ko' -print0 |
+            tar --null -T - -czf "$ARTIFACTS/modules.tar.gz"
+
+          git rev-parse HEAD > "$ARTIFACTS/source-commit.txt"
+
+          git diff --exit-code HEAD --
+
+          cd "$ARTIFACTS"
+
+          find . -type f ! -name SHA256SUMS \
+            -print0 | sort -z |
+            xargs -0 sha256sum > SHA256SUMS
+
+          ls -lh
+          df -h
+
+      - name: Upload build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: munch-build-diagnostics
+          path: diagnostics/
+          retention-days: 14
+
+      - name: Upload kernel artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: munch-baseline-kernel
+          path: artifacts/
+          retention-days: 14
+
