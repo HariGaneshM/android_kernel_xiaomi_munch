@@ -1,26 +1,22 @@
-
-name: Munch Kernel - Baseline
+name: Munch Kernel - Development
 
 on:
   push:
     branches:
-      - ci/munch-baseline
-    paths:
-      - '.github/workflows/munch-baseline.yml'
-  workflow_dispatch:
+      - development
 
 permissions:
   contents: read
 
 env:
-  KERNEL_COMMIT: 2e2b1f05977ac47ea5e28138ca3c4dd391f1eca3
+  KERNEL_COMMIT: ${{ github.sha }}
   CLANG_VERSION: r563880c
   CLANG_TAG: android-17.0.0_r1
   DEFCONFIG: munch_defconfig
 
 jobs:
   build:
-    name: Build unmodified Munch kernel
+    name: Build Munch development kernel
     runs-on: ubuntu-24.04
     timeout-minutes: 360
 
@@ -52,6 +48,7 @@ jobs:
         run: |
           mkdir -p "$GITHUB_WORKSPACE/diagnostics"
           mkdir -p "$GITHUB_WORKSPACE/artifacts"
+          mkdir -p "$GITHUB_WORKSPACE/symbols"
 
           cd kernel
           git rev-parse HEAD
@@ -254,6 +251,23 @@ jobs:
 
           git diff --exit-code HEAD --
 
+          SYMBOLS="$GITHUB_WORKSPACE/symbols"
+
+          test -s out/vmlinux
+
+          cp out/vmlinux "$SYMBOLS/"
+          cp out/System.map "$SYMBOLS/"
+          cp out/include/config/kernel.release "$SYMBOLS/"
+          cp "$ARTIFACTS/source-commit.txt" "$SYMBOLS/"
+
+          (
+            cd "$SYMBOLS"
+            sha256sum vmlinux System.map kernel.release source-commit.txt > SHA256SUMS
+          )
+
+          cp "$GITHUB_WORKSPACE/diagnostics/toolchain-commit.txt" "$ARTIFACTS/"
+
+
           cd "$ARTIFACTS"
 
           find . -type f ! -name SHA256SUMS \
@@ -269,13 +283,21 @@ jobs:
         with:
           name: munch-build-diagnostics
           path: diagnostics/
-          retention-days: 14
+          retention-days: 30
 
       - name: Upload kernel artifacts
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: munch-baseline-kernel
+          name: munch-development-kernel
           path: artifacts/
-          retention-days: 14
+          retention-days: 30
 
+      - name: Upload kernel debugging symbols
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: munch-kernel-symbols
+          path: symbols/
+          retention-days: 30
+          if-no-files-found: error
