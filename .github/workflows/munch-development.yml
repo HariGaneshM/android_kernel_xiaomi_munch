@@ -1,9 +1,9 @@
-name: Munch Kernel - Development
+name: Munch Kernel - WALT Experiment
 
 on:
   push:
     branches:
-      - development
+      - experiment/walt-util
 
 permissions:
   contents: read
@@ -16,7 +16,7 @@ env:
 
 jobs:
   build:
-    name: Build Munch development kernel
+    name: Build Munch WALT experimental kernel
     runs-on: ubuntu-24.04
     timeout-minutes: 360
 
