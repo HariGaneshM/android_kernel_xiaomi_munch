@@ -55,13 +55,15 @@ static uint16_t anxiety_dispatch_batch(struct request_queue *q)
 {
 	struct anxiety_data *adata = q->elevator->elevator_data;
 	uint8_t i, j;
+	uint8_t sync_ratio = READ_ONCE(adata->sync_ratio);
+	uint8_t batch_count = READ_ONCE(adata->batch_count);
 	uint16_t dispatched = 0;
 	int ret;
 
 	/* Perform each batch adata->batch_count many times */
-	for (i = 0; i < adata->batch_count; i++) {
+	for (i = 0; i < batch_count; i++) {
 		/* Batch sync requests according to tunables */
-		for (j = 0; j < adata->sync_ratio; j++) {
+		for (j = 0; j < sync_ratio; j++) {
 			if (list_empty(&adata->sync_queue))
 				break;
 
@@ -171,23 +173,39 @@ static int anxiety_init_queue(struct request_queue *q,
 	return 0;
 }
 
+static void anxiety_exit_queue(struct elevator_queue *e)
+{
+	struct anxiety_data *adata = e->elevator_data;
+
+	/* The block layer drains the scheduler before exit. */
+	WARN_ON_ONCE(!list_empty(&adata->sync_queue) ||
+		     !list_empty(&adata->async_queue));
+	kfree(adata);
+}
+
 /* Sysfs access */
 static ssize_t anxiety_sync_ratio_show(struct elevator_queue *e, char *page)
 {
 	struct anxiety_data *adata = e->elevator_data;
 
-	return snprintf(page, PAGE_SIZE, "%u\n", adata->sync_ratio);
+	return snprintf(page, PAGE_SIZE, "%u\n",
+		READ_ONCE(adata->sync_ratio));
 }
 
 static ssize_t anxiety_sync_ratio_store(struct elevator_queue *e,
 		const char *page, size_t count)
 {
 	struct anxiety_data *adata = e->elevator_data;
+	uint8_t value;
 	int ret;
 
-	ret = kstrtou8(page, 0, &adata->sync_ratio);
+	ret = kstrtou8(page, 0, &value);
 	if (ret < 0)
 		return ret;
+	if (!value)
+		return -EINVAL;
+
+	WRITE_ONCE(adata->sync_ratio, value);
 
 	return count;
 }
@@ -196,21 +214,22 @@ static ssize_t anxiety_batch_count_show(struct elevator_queue *e, char *page)
 {
 	struct anxiety_data *adata = e->elevator_data;
 
-	return snprintf(page, PAGE_SIZE, "%u\n", adata->batch_count);
+	return snprintf(page, PAGE_SIZE, "%u\n",
+		READ_ONCE(adata->batch_count));
 }
 
 static ssize_t anxiety_batch_count_store(struct elevator_queue *e,
 		const char *page, size_t count)
 {
 	struct anxiety_data *adata = e->elevator_data;
+	uint8_t value;
 	int ret;
 
-	ret = kstrtou8(page, 0, &adata->batch_count);
+	ret = kstrtou8(page, 0, &value);
 	if (ret < 0)
 		return ret;
 
-	if (adata->batch_count < 1)
-		adata->batch_count = 1;
+	WRITE_ONCE(adata->batch_count, value ? value : 1);
 
 	return count;
 }
@@ -231,6 +250,7 @@ static struct elevator_type elevator_anxiety = {
 		.elevator_former_req_fn	= elv_rb_former_request,
 		.elevator_latter_req_fn	= elv_rb_latter_request,
 		.elevator_init_fn	= anxiety_init_queue,
+		.elevator_exit_fn	= anxiety_exit_queue,
 	},
 	.elevator_name = "anxiety",
 	.elevator_attrs = anxiety_attrs,
