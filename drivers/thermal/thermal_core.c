@@ -1801,7 +1801,7 @@ static DEVICE_ATTR_RW(balance_mode);
 static ssize_t boost_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
-	return snprintf(buf, PAGE_SIZE, boost_buf);
+	return snprintf(buf, PAGE_SIZE, "%s", boost_buf);
 }
 
 static ssize_t boost_store(struct device *dev,
@@ -1809,7 +1809,7 @@ static ssize_t boost_store(struct device *dev,
 {
 	int ret;
 
-	ret = snprintf(boost_buf, sizeof(boost_buf), buf);
+	ret = snprintf(boost_buf, sizeof(boost_buf), "%s", buf);
 	return len;
 }
 
@@ -1873,13 +1873,13 @@ static DEVICE_ATTR_RO(board_sensor);
 static ssize_t board_sensor_temp_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
-	return snprintf(buf, PAGE_SIZE, board_sensor_temp);
+	return snprintf(buf, PAGE_SIZE, "%s", board_sensor_temp);
 }
 
 static ssize_t board_sensor_temp_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t len)
 {
-	snprintf(board_sensor_temp, BOARD_BUFFER_SIZE, buf);
+	snprintf(board_sensor_temp, BOARD_BUFFER_SIZE, "%s", buf);
 
 	return len;
 }
@@ -1889,13 +1889,13 @@ static DEVICE_ATTR_RW(board_sensor_temp);
 static ssize_t board_sensor_second_temp_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
-	return snprintf(buf, PAGE_SIZE, board_sensor_second_temp);
+	return snprintf(buf, PAGE_SIZE, "%s", board_sensor_second_temp);
 }
 
 static ssize_t board_sensor_second_temp_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t len)
 {
-	snprintf(board_sensor_second_temp, BOARD_BUFFER_SIZE, buf);
+	snprintf(board_sensor_second_temp, BOARD_BUFFER_SIZE, "%s", buf);
 
 	return len;
 }
@@ -1974,13 +1974,13 @@ static DEVICE_ATTR_RO(ambient_sensor);
 static ssize_t ambient_sensor_temp_show(struct device *dev,
 	struct device_attribute *attr, char *buf)
 {
-	return snprintf(buf, PAGE_SIZE, ambient_sensor_temp);
+	return snprintf(buf, PAGE_SIZE, "%s", ambient_sensor_temp);
 }
 
 static ssize_t ambient_sensor_temp_store(struct device *dev,
 	struct device_attribute *attr, const char *buf, size_t len)
 {
-	snprintf(ambient_sensor_temp, BOARD_BUFFER_SIZE, buf);
+	snprintf(ambient_sensor_temp, BOARD_BUFFER_SIZE, "%s", buf);
 
 	return len;
 }
