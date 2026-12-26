@@ -168,28 +168,39 @@ static int cpufreq_thermal_notifier(struct notifier_block *nb,
 	return NOTIFY_OK;
 }
 
+static unsigned int get_state_freq(struct cpufreq_cooling_device *cpufreq_cdev,
+				      unsigned long state);
+
 void cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
 {
+#ifdef CONFIG_ENERGY_MODEL
 	struct cpufreq_cooling_device *cpufreq_cdev;
 	struct thermal_cooling_device *cdev;
-	unsigned int cdev_cpu;
-	unsigned int level;
+	unsigned long state;
 
 	list_for_each_entry(cpufreq_cdev, &cpufreq_cdev_list, node) {
-		sscanf(cpufreq_cdev->cdev->type, "thermal-cpufreq-%d", &cdev_cpu);
-		if (cdev_cpu == cpu) {
-			for (level = 0; level < cpufreq_cdev->max_level; level++) {
-				int target_freq = cpufreq_cdev->em->table[level].frequency;
-				if (max_freq >= target_freq) {
-					cdev = cpufreq_cdev->cdev;
-					if (cdev)
-						cdev->ops->set_cur_state(cdev, level);
-					break;
-				}
+		if ((unsigned int)cpufreq_cdev->id != cpu)
+			continue;
+
+		cdev = cpufreq_cdev->cdev;
+		if (!cdev || !cpufreq_cdev->em ||
+		    cpufreq_cdev->em->nr_cap_states <= 0 ||
+		    (unsigned int)cpufreq_cdev->em->nr_cap_states !=
+						cpufreq_cdev->max_level + 1)
+			return;
+
+		/* Find the highest supported frequency within the cap. */
+		for (state = 0; state <= cpufreq_cdev->max_level; state++) {
+			if (get_state_freq(cpufreq_cdev, state) <= max_freq) {
+				cdev->ops->set_cur_state(cdev, state);
+				return;
 			}
-			break;
 		}
+
+		/* Preserve the existing no-op for below-minimum requests. */
+		return;
 	}
+#endif
 }
 
 #ifdef CONFIG_ENERGY_MODEL
