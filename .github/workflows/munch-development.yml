@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - development
+      - experiment/lz4-private-decoder
 
 permissions:
   contents: read
