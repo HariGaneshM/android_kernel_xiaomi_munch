@@ -701,13 +701,14 @@ static int cpu_power_select(struct cpuidle_device *dev,
 	uint32_t lvl_latency_us = 0;
 	uint64_t predicted = 0;
 	uint32_t htime = 0, idx_restrict_time = 0, ipi_predicted = 0;
-	uint32_t next_wakeup_us = (uint32_t)sleep_us;
+	uint32_t next_wakeup_us;
 	uint32_t min_residency, max_residency;
 	struct power_params *pwr_params;
 
 	if (lpm_disallowed(sleep_us, dev->cpu, cpu))
 		goto done_select;
 
+	next_wakeup_us = min_t(s64, sleep_us, UINT_MAX);
 	idx_restrict = cpu->nlevels + 1;
 	next_event_us = (uint32_t)(ktime_to_us(get_next_event_time(dev->cpu)));
 
@@ -823,6 +824,7 @@ static uint64_t get_cluster_sleep_time(struct lpm_cluster *cluster,
 	struct cpumask online_cpus_in_cluster;
 	struct lpm_history *history;
 	int64_t prediction = LONG_MAX;
+	ktime_t now;
 
 	if (!from_idle)
 		return ~0ULL;
@@ -845,18 +847,20 @@ static uint64_t get_cluster_sleep_time(struct lpm_cluster *cluster,
 		}
 	}
 
+	now = ktime_get();
+
 	if (from_idle && lpm_prediction && cluster->lpm_prediction) {
-		int64_t now_us = ktime_to_us(ktime_get());
+		int64_t now_us = ktime_to_us(now);
 
 		if (prediction != LONG_MAX && prediction > now_us)
 			*pred_time = min_t(int64_t, prediction - now_us,
 					   UINT_MAX);
 	}
 
-	if (ktime_to_us(next_event) > ktime_to_us(ktime_get()))
-		return ktime_to_us(ktime_sub(next_event, ktime_get()));
-	else
-		return 0;
+	if (next_event > now)
+		return ktime_to_us(ktime_sub(next_event, now));
+
+	return 0;
 }
 
 static int cluster_predict(struct lpm_cluster *cluster,
@@ -1030,8 +1034,9 @@ static int cluster_select(struct lpm_cluster *cluster, bool from_idle,
 	if (!cluster)
 		return -EINVAL;
 
-	sleep_us = (uint32_t)get_cluster_sleep_time(cluster,
-						from_idle, &cpupred_us);
+	sleep_us = min_t(uint64_t,
+			get_cluster_sleep_time(cluster, from_idle,
+					       &cpupred_us), UINT_MAX);
 
 	if (from_idle) {
 		pred_mode = cluster_predict(cluster, &pred_us);
