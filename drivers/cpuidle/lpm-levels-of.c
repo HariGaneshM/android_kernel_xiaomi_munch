@@ -487,7 +487,14 @@ static int get_cpumask_for_node(struct device_node *node, struct cpumask *mask)
 
 	while (cpu_node) {
 		for_each_possible_cpu(cpu) {
-			if (of_get_cpu_node(cpu, NULL) == cpu_node) {
+			struct device_node *candidate;
+			bool match;
+
+			candidate = of_get_cpu_node(cpu, NULL);
+			match = candidate == cpu_node;
+			of_node_put(candidate);
+
+			if (match) {
 				cpumask_set_cpu(cpu, mask);
 				break;
 			}
@@ -535,12 +542,13 @@ static int parse_cpu(struct device_node *node, struct lpm_cpu *cpu)
 
 		ret = lpm_of_read_u32(n, "qcom,reset-level", &l->reset_level,
 								false);
-		of_node_put(n);
 
 		if (ret == -EINVAL)
 			l->reset_level = LPM_RESET_LVL_NONE;
-		else if (ret)
+		else if (ret) {
+			of_node_put(n);
 			return ret;
+		}
 	}
 
 	if (!cpu->nlevels)
@@ -660,10 +668,8 @@ struct lpm_cluster *parse_cluster(struct device_node *node,
 	c->min_child_level = NR_LPM_LEVELS;
 
 	for_each_child_of_node(node, n) {
-		if (!n->name) {
-			of_node_put(n);
+		if (!n->name)
 			continue;
-		}
 
 		if (!of_node_cmp(n->name, "qcom,pm-cluster-level")) {
 			ret = parse_cluster_level(n, c);
@@ -695,7 +701,6 @@ struct lpm_cluster *parse_cluster(struct device_node *node,
 			c->aff_level = 1;
 		}
 
-		of_node_put(n);
 	}
 
 	if (!c->nlevels) {
@@ -727,7 +732,8 @@ struct lpm_cluster *lpm_of_parse_cluster(struct platform_device *pdev)
 	struct device_node *top = NULL;
 	struct lpm_cluster *c;
 
-	top = of_find_node_by_name(pdev->dev.of_node, "qcom,pm-cluster");
+	top = of_find_node_by_name(of_node_get(pdev->dev.of_node),
+				   "qcom,pm-cluster");
 	if (!top) {
 		pr_err("Failed to find root node\n");
 		return ERR_PTR(-ENODEV);
