@@ -1872,6 +1872,8 @@ static ssize_t disksize_store(struct device *dev,
 
 	zram->comp = comp;
 	zram->disksize = disksize;
+	pr_info("munch-lz4: %s compressor=%s\n",
+		zram->disk->disk_name, zram->compressor);
 	set_capacity(zram->disk, zram->disksize >> SECTOR_SHIFT);
 
 	revalidate_disk(zram->disk);

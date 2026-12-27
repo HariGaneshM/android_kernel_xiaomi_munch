@@ -109,8 +109,11 @@ static int __lz4_decompress_crypto(const u8 *src, unsigned int slen,
 	if (src && dst && slen && slen < PAGE_SIZE && *dlen == PAGE_SIZE &&
 	    (src_addr < dst_addr ? dst_addr - src_addr >= slen :
 				   src_addr - dst_addr >= *dlen))
+	{
 		out_len = munch_lz4_decompress_safe(src, dst, slen, *dlen);
-	else
+		if (out_len == PAGE_SIZE)
+			pr_info_once("munch-lz4: private page decoder executed successfully\n");
+	} else
 #endif
 		out_len = LZ4_decompress_safe(src, dst, slen, *dlen);
 
