@@ -344,7 +344,7 @@ int rpmh_write(const struct device *dev, enum rpmh_state state,
 		return -ETIMEDOUT;
 	}
 
-	return 0;
+	return rpm_msg.err;
 }
 EXPORT_SYMBOL(rpmh_write);
 
@@ -484,6 +484,8 @@ int rpmh_write_batch(const struct device *dev, enum rpmh_state state,
 			rpmh_rsc_debug(ctrlr_to_drv(ctrlr), &compls[i]);
 			BUG_ON(1);
 		}
+		if (!ret && rpm_msgs[i].err)
+			ret = rpm_msgs[i].err;
 	}
 
 	kfree(ptr);
