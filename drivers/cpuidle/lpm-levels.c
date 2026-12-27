@@ -1778,15 +1778,19 @@ static int lpm_probe(struct platform_device *pdev)
 	struct hrtimer *cpu_histtimer;
 	struct kobject *module_kobj = NULL;
 	struct md_region md_entry;
+	struct lpm_cluster *root;
 
 	get_online_cpus();
-	lpm_root_node = lpm_of_parse_cluster(pdev);
+	root = lpm_of_parse_cluster(pdev);
 
-	if (IS_ERR_OR_NULL(lpm_root_node)) {
-		pr_err("Failed to probe low power modes\n");
+	if (IS_ERR_OR_NULL(root)) {
+		ret = root ? PTR_ERR(root) : -EINVAL;
+		pr_err("Failed to probe low power modes: %d\n", ret);
 		put_online_cpus();
-		return PTR_ERR(lpm_root_node);
+		return ret;
 	}
+
+	lpm_root_node = root;
 
 	if (print_parsed_dt)
 		cluster_dt_walkthrough(lpm_root_node);

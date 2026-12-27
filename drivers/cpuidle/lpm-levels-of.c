@@ -403,8 +403,13 @@ static int parse_power_params(struct device_node *dn, struct power_params *pwr)
 static int parse_cluster_level(struct device_node *dn,
 			       struct lpm_cluster *cluster)
 {
-	struct lpm_cluster_level *level = &cluster->levels[cluster->nlevels];
+	struct lpm_cluster_level *level;
 	int ret = -ENOMEM;
+
+	if (cluster->nlevels >= NR_LPM_LEVELS)
+		return -EINVAL;
+
+	level = &cluster->levels[cluster->nlevels];
 
 	ret = of_property_read_string(dn, "label", &level->level_name);
 	if (ret) {
@@ -501,8 +506,14 @@ static int parse_cpu(struct device_node *node, struct lpm_cpu *cpu)
 	int ret, i;
 
 	for_each_child_of_node(node, n) {
-		struct lpm_cpu_level *l = &cpu->levels[cpu->nlevels];
+		struct lpm_cpu_level *l;
 
+		if (cpu->nlevels >= NR_LPM_LEVELS) {
+			of_node_put(n);
+			return -EINVAL;
+		}
+
+		l = &cpu->levels[cpu->nlevels];
 		cpu->nlevels++;
 
 		ret = parse_cpu_mode(n, l);
@@ -531,6 +542,9 @@ static int parse_cpu(struct device_node *node, struct lpm_cpu *cpu)
 		else if (ret)
 			return ret;
 	}
+
+	if (!cpu->nlevels)
+		return -EINVAL;
 
 	for (i = 1; i < cpu->nlevels; i++)
 		cpu->levels[i-1].pwr.max_residency =
@@ -636,7 +650,7 @@ struct lpm_cluster *parse_cluster(struct device_node *node,
 
 	ret = parse_cluster_params(node, c);
 	if (ret)
-		return NULL;
+		return ERR_PTR(ret);
 
 	INIT_LIST_HEAD(&c->list);
 	INIT_LIST_HEAD(&c->child);
@@ -652,7 +666,8 @@ struct lpm_cluster *parse_cluster(struct device_node *node,
 		}
 
 		if (!of_node_cmp(n->name, "qcom,pm-cluster-level")) {
-			if (parse_cluster_level(n, c)) {
+			ret = parse_cluster_level(n, c);
+			if (ret) {
 				pr_err("Failed parse pm-cluster-level\n");
 				goto failed_parse_cluster;
 			}
@@ -660,7 +675,8 @@ struct lpm_cluster *parse_cluster(struct device_node *node,
 			struct lpm_cluster *child;
 
 			child = parse_cluster(n, c);
-			if (!child) {
+			if (IS_ERR(child)) {
+				ret = PTR_ERR(child);
 				pr_err("Failed parse pm-cluster\n");
 				goto failed_parse_cluster;
 			}
@@ -670,7 +686,8 @@ struct lpm_cluster *parse_cluster(struct device_node *node,
 					&child->child_cpus);
 			c->aff_level = child->aff_level + 1;
 		} else if (!of_node_cmp(n->name, "qcom,pm-cpu")) {
-			if (parse_cpu_levels(n, c)) {
+			ret = parse_cpu_levels(n, c);
+			if (ret) {
 				pr_err("Failed parse pm-cpu\n");
 				goto failed_parse_cluster;
 			}
@@ -679,6 +696,11 @@ struct lpm_cluster *parse_cluster(struct device_node *node,
 		}
 
 		of_node_put(n);
+	}
+
+	if (!c->nlevels) {
+		ret = -EINVAL;
+		goto failed_parse_cluster;
 	}
 
 	if (cpumask_intersects(&c->child_cpus, cpu_online_mask))
@@ -696,10 +718,8 @@ struct lpm_cluster *parse_cluster(struct device_node *node,
 
 failed_parse_cluster:
 	of_node_put(n);
-	if (parent)
-		list_del(&c->list);
 	free_cluster_node(c);
-	return NULL;
+	return ERR_PTR(ret);
 }
 
 struct lpm_cluster *lpm_of_parse_cluster(struct platform_device *pdev)
