@@ -25,6 +25,11 @@
 #include <linux/lz4.h>
 #include <crypto/internal/scompress.h>
 
+#ifdef CONFIG_ARM64
+#include <asm/page.h>
+#include "lz4_private_decoder.h"
+#endif
+
 struct lz4_ctx {
 	void *lz4_comp_mem;
 };
@@ -94,7 +99,20 @@ static int lz4_compress_crypto(struct crypto_tfm *tfm, const u8 *src,
 static int __lz4_decompress_crypto(const u8 *src, unsigned int slen,
 				   u8 *dst, unsigned int *dlen, void *ctx)
 {
-	int out_len = LZ4_decompress_safe(src, dst, slen, *dlen);
+	int out_len;
+
+#ifdef CONFIG_ARM64
+	unsigned long src_addr = (unsigned long)src;
+	unsigned long dst_addr = (unsigned long)dst;
+
+	/* Initially restrict the experiment to disjoint, page-sized output. */
+	if (src && dst && slen && slen < PAGE_SIZE && *dlen == PAGE_SIZE &&
+	    (src_addr < dst_addr ? dst_addr - src_addr >= slen :
+				   src_addr - dst_addr >= *dlen))
+		out_len = munch_lz4_decompress_safe(src, dst, slen, *dlen);
+	else
+#endif
+		out_len = LZ4_decompress_safe(src, dst, slen, *dlen);
 
 	if (out_len < 0)
 		return -EINVAL;
