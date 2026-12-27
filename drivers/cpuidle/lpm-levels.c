@@ -679,11 +679,12 @@ static void calculate_next_wakeup(uint32_t *next_wakeup_us,
 	if (!next_event_us)
 		return;
 
-	if (next_event_us < lvl_latency_us)
-		return;
-
-	if (next_event_us < sleep_us)
-		*next_wakeup_us = next_event_us - lvl_latency_us;
+	if (next_event_us < sleep_us) {
+		if (next_event_us <= lvl_latency_us)
+			*next_wakeup_us = 0;
+		else
+			*next_wakeup_us = next_event_us - lvl_latency_us;
+	}
 }
 
 static int cpu_power_select(struct cpuidle_device *dev,
@@ -746,7 +747,8 @@ static int cpu_power_select(struct cpuidle_device *dev,
 
 		best_level = i;
 
-		if (next_event_us && next_event_us < sleep_us && !i)
+		if (next_event_us > lvl_latency_us &&
+		    next_event_us < sleep_us && !i)
 			modified_time_us = next_event_us - lvl_latency_us;
 		else
 			modified_time_us = 0;
@@ -844,8 +846,11 @@ static uint64_t get_cluster_sleep_time(struct lpm_cluster *cluster,
 	}
 
 	if (from_idle && lpm_prediction && cluster->lpm_prediction) {
-		if (prediction > ktime_to_us(ktime_get()))
-			*pred_time = prediction - ktime_to_us(ktime_get());
+		int64_t now_us = ktime_to_us(ktime_get());
+
+		if (prediction != LONG_MAX && prediction > now_us)
+			*pred_time = min_t(int64_t, prediction - now_us,
+					   UINT_MAX);
 	}
 
 	if (ktime_to_us(next_event) > ktime_to_us(ktime_get()))
