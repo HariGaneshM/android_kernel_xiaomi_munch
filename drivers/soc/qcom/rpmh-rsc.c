@@ -471,16 +471,18 @@ int rpmh_rsc_send_data(struct rsc_drv *drv, const struct tcs_request *msg)
 static int find_match(const struct tcs_group *tcs, const struct tcs_cmd *cmd,
 		      int len)
 {
+	int max_slots = min(tcs->num_tcs * tcs->ncpt, MAX_TCS_SLOTS);
 	int i, j;
 
 	/* Check for already cached commands */
-	for_each_set_bit(i, tcs->slots, MAX_TCS_SLOTS) {
+	for_each_set_bit(i, tcs->slots, max_slots) {
 		if (tcs->cmd_cache[i] != cmd[0].addr)
 			continue;
-		if (i + len >= tcs->num_tcs * tcs->ncpt)
+		if (i + len > max_slots || i % tcs->ncpt + len > tcs->ncpt)
 			goto seq_err;
 		for (j = 0; j < len; j++) {
-			if (tcs->cmd_cache[i + j] != cmd[j].addr)
+			if (!test_bit(i + j, tcs->slots) ||
+			    tcs->cmd_cache[i + j] != cmd[j].addr)
 				goto seq_err;
 		}
 		return i;
