@@ -33,6 +33,7 @@
 #include <linux/cpu_cooling.h>
 #include <linux/energy_model.h>
 #include <linux/of_device.h>
+#include <linux/sched.h>
 
 #include <trace/events/thermal.h>
 
@@ -177,6 +178,9 @@ void cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
 	struct cpufreq_cooling_device *cpufreq_cdev;
 	struct thermal_cooling_device *cdev;
 	unsigned long state;
+
+	pr_info_ratelimited("munch_cap request cpu=%u khz=%u tgid=%d tid=%d\n",
+			    cpu, max_freq, current->tgid, current->pid);
 
 	list_for_each_entry(cpufreq_cdev, &cpufreq_cdev_list, node) {
 		if ((unsigned int)cpufreq_cdev->id != cpu)
@@ -453,6 +457,9 @@ static int cpufreq_set_cur_state(struct thermal_cooling_device *cdev,
 	clip_freq = get_state_freq(cpufreq_cdev, state);
 	cpufreq_cdev->cpufreq_state = state;
 	cpufreq_cdev->clipped_freq = clip_freq;
+	pr_info_ratelimited("munch_cap transition cpu=%d state=%lu khz=%u tgid=%d tid=%d\n",
+			    cpufreq_cdev->id, state, clip_freq,
+			    current->tgid, current->pid);
 
 	/* Check if the device has a platform mitigation function that
 	 * can handle the CPU freq mitigation, if not, notify cpufreq

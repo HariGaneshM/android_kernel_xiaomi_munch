@@ -1186,8 +1186,11 @@ void mem_cgroup_update_lru_size(struct lruvec *lruvec, enum lru_list lru,
 
 	size = *lru_size;
 	if (WARN_ONCE(size < 0,
-		"%s(%p, %d, %d): lru_size %ld\n",
-		__func__, lruvec, lru, nr_pages, size)) {
+		"%s(%p, %d, %d): lru_size %ld zone=%d root=%d empty=%d other_zones=%lu\n",
+		__func__, lruvec, lru, nr_pages, size, zid,
+		mem_cgroup_is_root(mz->memcg),
+		list_empty(&lruvec->lists[lru]),
+		mem_cgroup_get_lru_size(lruvec, lru) - *lru_size)) {
 		VM_BUG_ON(1);
 		*lru_size = 0;
 	}
