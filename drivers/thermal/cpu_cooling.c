@@ -191,13 +191,19 @@ void cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
 
 		/* Find the highest supported frequency within the cap. */
 		for (state = 0; state <= cpufreq_cdev->max_level; state++) {
-			if (get_state_freq(cpufreq_cdev, state) <= max_freq) {
+			unsigned int freq = get_state_freq(cpufreq_cdev, state);
+
+			if (freq <= max_freq) {
+				pr_info_ratelimited("munch_cap request cpu=%u khz=%u state=%lu target=%u\n",
+						    cpu, max_freq, state, freq);
 				cdev->ops->set_cur_state(cdev, state);
 				return;
 			}
 		}
 
 		/* Preserve the existing no-op for below-minimum requests. */
+		pr_info_ratelimited("munch_cap below_min cpu=%u khz=%u\n",
+				    cpu, max_freq);
 		return;
 	}
 #endif
@@ -453,6 +459,8 @@ static int cpufreq_set_cur_state(struct thermal_cooling_device *cdev,
 	clip_freq = get_state_freq(cpufreq_cdev, state);
 	cpufreq_cdev->cpufreq_state = state;
 	cpufreq_cdev->clipped_freq = clip_freq;
+	pr_info_ratelimited("munch_cap transition cpu=%d state=%lu khz=%u\n",
+			    cpufreq_cdev->id, state, clip_freq);
 
 	/* Check if the device has a platform mitigation function that
 	 * can handle the CPU freq mitigation, if not, notify cpufreq

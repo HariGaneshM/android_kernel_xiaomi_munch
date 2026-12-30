@@ -3,7 +3,7 @@ name: Munch Kernel - Development
 on:
   push:
     branches:
-      - development
+      - experiment/munch-cap-observation
 
 permissions:
   contents: read
