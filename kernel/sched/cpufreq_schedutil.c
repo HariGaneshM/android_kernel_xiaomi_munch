@@ -284,36 +284,61 @@ static void sugov_deferred_update(struct sugov_policy *sg_policy, u64 time,
 }
 
 #define TARGET_LOAD 80
+
+/*
+ * Munch WALT experiment. Taper spare capacity as demand rises. Divide
+ * once so rounding cannot lower the result when demand rises by one.
+ * CPU 7 is the prime policy, as in the RTG defaults below.
+ */
+static unsigned long sugov_headroom(unsigned long util, unsigned long cap,
+				    unsigned int cpu)
+{
+	unsigned long spare, extra;
+
+	if (util >= cap)
+		return cap;
+
+	spare = cap - util;
+	extra = spare * spare / ((cpu == 7 ? 6 : 3) * cap);
+	extra = min(extra, cap * 15 / 100);
+	return util + min(extra, util / 2);
+}
+
 /**
  * get_next_freq - Compute a new frequency for a given cpufreq policy.
  * @sg_policy: schedutil policy object to compute the new frequency for.
  * @util: Current CPU utilization.
  * @max: CPU capacity.
+ * @floor_util: WALT floors scaled for the original 1.25 multiplier.
  *
- * If the utilization is frequency-invariant, choose the new frequency to be
- * proportional to it, that is
- *
- * next_freq = C * max_freq * util / max
- *
- * Otherwise, approximate the would-be frequency-invariant utilization by
- * util_raw * (curr_freq / max_freq) which leads to
- *
- * next_freq = C * curr_freq * util_raw / max
- *
- * Take C = 1.25 for the frequency tipping point at (util / max) = 0.8.
+ * Keep frequency-derived boosts and conservative predicted load on the
+ * fixed curve. Only apply adaptive headroom to frequency-invariant WALT
+ * demand. Resolve the combined request through the normal policy limits.
  *
  * The lowest driver-supported frequency which is equal or greater than the raw
  * next_freq (as calculated above) is returned, subject to policy min/max and
  * cpufreq driver limitations.
  */
 static unsigned int get_next_freq(struct sugov_policy *sg_policy,
-				  unsigned long util, unsigned long max)
+				  unsigned long util, unsigned long max,
+				  unsigned long floor_util)
 {
 	struct cpufreq_policy *policy = sg_policy->policy;
-	unsigned int freq = arch_scale_freq_invariant() ?
-				policy->cpuinfo.max_freq : policy->cur;
+	bool invariant = arch_scale_freq_invariant();
+	unsigned int freq = invariant ? policy->cpuinfo.max_freq : policy->cur;
 
-	freq = map_util_freq(util, freq, max);
+	if (unlikely(!max)) {
+		freq = policy->cur;
+	} else if (!use_pelt() && invariant) {
+		unsigned long demand = sugov_headroom(util, max, policy->cpu);
+		unsigned long floor = floor_util * (freq + (freq >> 2));
+
+		/* Compare both numerators before the common division. */
+		freq = max(demand * freq, floor) / max;
+	} else {
+		freq = map_util_freq(max(util, floor_util), freq, max);
+	}
+
 	trace_sugov_next_freq(policy->cpu, util, max, freq);
 
 	if (freq == sg_policy->cached_raw_freq && !sg_policy->need_freq_update)
@@ -613,7 +638,7 @@ static inline bool sugov_cpu_is_busy(struct sugov_cpu *sg_cpu) { return false; }
 #define DEFAULT_CPU4_RTG_BOOST_FREQ 0
 #define DEFAULT_CPU7_RTG_BOOST_FREQ 0
 static void sugov_walt_adjust(struct sugov_cpu *sg_cpu, unsigned long *util,
-			      unsigned long *max)
+			      unsigned long *max, unsigned long *floor_util)
 {
 	struct sugov_policy *sg_policy = sg_cpu->sg_policy;
 	bool is_migration = sg_cpu->flags & SCHED_CPUFREQ_INTERCLUSTER_MIG;
@@ -627,22 +652,25 @@ static void sugov_walt_adjust(struct sugov_cpu *sg_cpu, unsigned long *util,
 		return;
 
 	if (is_rtg_boost)
-		*util = max(*util, sg_policy->rtg_boost_util);
+		*floor_util = max(*floor_util, sg_policy->rtg_boost_util);
 
 	is_hiload = (cpu_util >= mult_frac(sg_policy->avg_cap,
 					   sg_policy->tunables->hispeed_load,
 					   100));
 
 	if (is_hiload && !is_migration)
-		*util = max(*util, sg_policy->hispeed_util);
+		*floor_util = max(*floor_util, sg_policy->hispeed_util);
 
 	if (is_hiload && nl >= mult_frac(cpu_util, NL_RATIO, 100))
 		*util = *max;
 
 	if (sg_policy->tunables->pl) {
-		if (conservative_pl())
+		if (conservative_pl()) {
 			pl = mult_frac(pl, TARGET_LOAD, 100);
-		*util = max(*util, pl);
+			*floor_util = max(*floor_util, pl);
+		} else {
+			*util = max(*util, pl);
+		}
 	}
 }
 
@@ -672,6 +700,7 @@ static void sugov_update_single(struct update_util_data *hook, u64 time,
 	struct sugov_cpu *sg_cpu = container_of(hook, struct sugov_cpu, update_util);
 	struct sugov_policy *sg_policy = sg_cpu->sg_policy;
 	unsigned long util, max, hs_util, boost_util;
+	unsigned long floor_util = 0;
 	unsigned int next_f;
 	bool busy;
 
@@ -714,8 +743,8 @@ static void sugov_update_single(struct update_util_data *hook, u64 time,
 				sg_cpu->walt_load.pl,
 				sg_cpu->walt_load.rtgb_active, flags);
 
-	sugov_walt_adjust(sg_cpu, &util, &max);
-	next_f = get_next_freq(sg_policy, util, max);
+	sugov_walt_adjust(sg_cpu, &util, &max, &floor_util);
+	next_f = get_next_freq(sg_policy, util, max, floor_util);
 	/*
 	 * Do not reduce the frequency if the CPU has not been idle
 	 * recently, as the reduction is likely to be premature then.
@@ -746,7 +775,7 @@ static unsigned int sugov_next_freq_shared(struct sugov_cpu *sg_cpu, u64 time)
 	struct sugov_policy *sg_policy = sg_cpu->sg_policy;
 	struct cpufreq_policy *policy = sg_policy->policy;
 	u64 last_freq_update_time = sg_policy->last_freq_update_time;
-	unsigned long util = 0, max = 1;
+	unsigned long util = 0, max = 1, floor_util = 0;
 	unsigned int j;
 
 	for_each_cpu(j, policy->cpus) {
@@ -771,12 +800,14 @@ static unsigned int sugov_next_freq_shared(struct sugov_cpu *sg_cpu, u64 time)
 		/*
 		 * If the util value for all CPUs in a policy is 0, just using >
 		 * will result in a max value of 1. WALT stats can later update
-		 * the aggregated util value, causing get_next_freq() to compute
-		 * freq = max_freq * 1.25 * (util / max) for nonzero util,
-		 * leading to spurious jumps to fmax.
+		 * the aggregate or add a floor. Using a capacity of 1
+		 * would then cause spurious jumps to fmax.
 		 */
 		j_util = j_sg_cpu->util;
 		j_max = j_sg_cpu->max;
+		if (!j_max)
+			continue;
+
 		j_util = sugov_iowait_apply(j_sg_cpu, time, j_util, j_max);
 
 		if (j_util * max >= j_max * util) {
@@ -784,10 +815,10 @@ static unsigned int sugov_next_freq_shared(struct sugov_cpu *sg_cpu, u64 time)
 			max = j_max;
 		}
 
-		sugov_walt_adjust(j_sg_cpu, &util, &max);
+		sugov_walt_adjust(j_sg_cpu, &util, &max, &floor_util);
 	}
 
-	return get_next_freq(sg_policy, util, max);
+	return get_next_freq(sg_policy, util, max, floor_util);
 }
 
 static void

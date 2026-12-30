@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - development
+      - experiment/munch-adaptive-headroom
 
 permissions:
   contents: read
