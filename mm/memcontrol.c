@@ -1185,9 +1185,21 @@ void mem_cgroup_update_lru_size(struct lruvec *lruvec, enum lru_list lru,
 		*lru_size += nr_pages;
 
 	size = *lru_size;
+
+	/* Additions precede insertion and removals follow unlinking. */
+	if (unlikely(!size && lru == LRU_ACTIVE_ANON) &&
+	    !mem_cgroup_is_root(mz->memcg) &&
+	    !list_empty(&lruvec->lists[lru]) &&
+	    !mem_cgroup_get_lru_size(lruvec, lru))
+		pr_info_once("munch_lru_zero vec=%p zone=%d delta=%d caller=%pS\n",
+			     lruvec, zid, nr_pages, (void *)_RET_IP_);
+
 	if (WARN_ONCE(size < 0,
-		"%s(%p, %d, %d): lru_size %ld\n",
-		__func__, lruvec, lru, nr_pages, size)) {
+		"%s(%p, %d, %d): lru_size %ld zone=%d root=%d empty=%d other_zones=%lu\n",
+		__func__, lruvec, lru, nr_pages, size, zid,
+		mem_cgroup_is_root(mz->memcg),
+		list_empty(&lruvec->lists[lru]),
+		mem_cgroup_get_lru_size(lruvec, lru) - *lru_size)) {
 		VM_BUG_ON(1);
 		*lru_size = 0;
 	}
