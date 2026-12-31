@@ -108,7 +108,9 @@ static int mcopy_atomic_pte(struct mm_struct *dst_mm,
 			    unsigned long src_addr,
 			    struct page **pagep)
 {
+	static atomic_t reported = ATOMIC_INIT(0);
 	struct mem_cgroup *memcg;
+	bool nonroot;
 	void *page_kaddr;
 	int ret;
 	struct page *page;
@@ -150,12 +152,16 @@ static int mcopy_atomic_pte(struct mm_struct *dst_mm,
 	if (mem_cgroup_try_charge(page, dst_mm, GFP_KERNEL, &memcg, false))
 		goto out_release;
 
+	nonroot = memcg && !mem_cgroup_is_root(memcg);
 	ret = install_pte_with_charge(dst_mm, dst_pmd, dst_vma, dst_addr,
 				      page, true, memcg);
 	if (ret) {
 		mem_cgroup_cancel_charge(page, memcg, false);
 		goto out_release;
 	}
+	if (nonroot && !atomic_read(&reported) &&
+	    !atomic_cmpxchg(&reported, 0, 1))
+		pr_info("munch_uffd: private nonroot copy installed\n");
 out:
 	return ret;
 out_release:
